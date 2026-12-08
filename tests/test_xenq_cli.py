@@ -135,6 +135,16 @@ class CliTests(unittest.TestCase):
         self.assertIn("2: zha @ITH", output.getvalue())
         self.assertIn("Goodbye", output.getvalue())
 
+    def test_repl_explains_cli_commands_belong_at_shell_prompt(self) -> None:
+        answers = iter(["xenq new my-project", "new my-project", "exit"])
+        output = io.StringIO()
+        errors = io.StringIO()
+        with patch("builtins.input", side_effect=lambda prompt: next(answers) if prompt == "XENQ > " else ""), patch("sys.stdout", output), patch("sys.stderr", errors):
+            code = main([])
+        self.assertEqual(code, 0)
+        self.assertIn("Termux shell commands", output.getvalue())
+        self.assertEqual(errors.getvalue(), "")
+
     def test_studio_reports_unconfigured(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             with patch.dict(os.environ, {"XENQ_STUDIO_URL": "", "XDG_CONFIG_HOME": temporary}, clear=False):

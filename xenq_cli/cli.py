@@ -363,6 +363,10 @@ def _interactive() -> int:
         if command.startswith("studio"):
             _studio()
             continue
+        if command.startswith("xenq ") or command.startswith("new ") or command == "init" or command.startswith("init "):
+            print("These are Termux shell commands, not XENQ statements. Type `exit`, then run the command at the normal `$` prompt.")
+            print("Example: xenq new my-project")
+            continue
         history.append(stripped)
         candidate = [*session, stripped]
         result = execute_source("\n".join(candidate))
