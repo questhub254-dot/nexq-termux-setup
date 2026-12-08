@@ -113,3 +113,13 @@ test('the web app manual multi-section sample is valid for the current renderer'
   assert.deepEqual(errors(example), [])
   assert.equal(interpretXenq(example).document.nodes.length, 15)
 })
+
+test('five-page-style Termux example parses and includes all requested sections', async () => {
+  const source = await readFile(new URL('../examples/five-page-workspace/main.xq', import.meta.url), 'utf8')
+  const result = interpretXenq(source)
+  assert.deepEqual(result.diagnostics.filter(item => item.severity === 'error'), [])
+  const ids = new Set(result.document.nodes.map(node => node.id))
+  for (const id of ['login_page', 'dashboard_page', 'profile_page', 'notepad_page', 'trash_page']) {
+    assert.ok(ids.has(id), `missing section ${id}`)
+  }
+})

@@ -109,4 +109,4 @@ xenq uninstall
 
 It asks for confirmation. User-created projects and their `.xq` files are outside the installation directory and are not deleted.
 
-See [CLI_COMMANDS.md](CLI_COMMANDS.md), [XENQ_RUNTIME.md](XENQ_RUNTIME.md), and [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for details.
+See [XENQ_TERMUX_COMMANDS.md](XENQ_TERMUX_COMMANDS.md) for the copy-and-paste command sheet, plus [CLI_COMMANDS.md](CLI_COMMANDS.md), [XENQ_RUNTIME.md](XENQ_RUNTIME.md), and [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for details.
