@@ -1,4 +1,6 @@
 export type RunResult = { output: string[]; error?: string }
+const MAX_SOURCE_CHARS = 250_000
+const MAX_OUTPUT_LINES = 1_000
 
 function unquote(value: string): string {
   const v = value.trim()
@@ -10,7 +12,10 @@ function unquote(value: string): string {
 
 /** Tiny browser-only prototype. It intentionally supports only declarations and zha output. */
 export function runXenq(source: string): RunResult {
-  const vars: Record<string, string | number | boolean> = {}
+  if (source.length > MAX_SOURCE_CHARS) {
+    return { output: [], error: `Source exceeds the ${MAX_SOURCE_CHARS.toLocaleString()} character execution limit.` }
+  }
+  const vars = Object.create(null) as Record<string, string | number | boolean>
   const output: string[] = []
   const lines = source.split(/\r?\n/)
   try {
@@ -39,6 +44,7 @@ export function runXenq(source: string): RunResult {
 
       const print = raw.match(/^zha\s+@ITH\s+(.+?)\s+@ORU\s*;?$/)
       if (print) {
+        if (output.length >= MAX_OUTPUT_LINES) throw new Error(`Output exceeded the ${MAX_OUTPUT_LINES.toLocaleString()} line limit.`)
         const expr = print[1].trim()
         if (Object.prototype.hasOwnProperty.call(vars, expr)) output.push(String(vars[expr]))
         else if (/^["']/.test(expr)) output.push(unquote(expr))
