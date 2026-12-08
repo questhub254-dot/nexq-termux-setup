@@ -63,8 +63,13 @@ size title 30
 class CliTests(unittest.TestCase):
     def invoke(self, argv: list[str], cwd: Path) -> tuple[int, str, str]:
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch("sys.stdout", stdout), patch("sys.stderr", stderr), patch("pathlib.Path.cwd", return_value=cwd):
-            code = main(argv)
+        previous_cwd = Path.cwd()
+        os.chdir(cwd)
+        try:
+            with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+                code = main(argv)
+        finally:
+            os.chdir(previous_cwd)
         return code, stdout.getvalue(), stderr.getvalue()
 
     def test_version_and_help(self) -> None:
@@ -95,13 +100,12 @@ class CliTests(unittest.TestCase):
             self.assertTrue((project / "main.xq").is_file())
             self.assertTrue((project / "README.md").is_file())
             self.assertTrue((project / "xenq.config").is_file())
-            with patch("pathlib.Path.cwd", return_value=project):
-                code, output, _ = self.invoke(["run", "main.xq"], project)
-                self.assertEqual(code, 0)
-                self.assertEqual(output.splitlines()[0], "Hello from XENQ!")
-                code, output, _ = self.invoke(["check", "main.xq"], project)
-                self.assertEqual(code, 0)
-                self.assertIn("Syntax OK", output)
+            code, output, _ = self.invoke(["run", "main.xq"], project)
+            self.assertEqual(code, 0)
+            self.assertEqual(output.splitlines()[0], "Hello from XENQ!")
+            code, output, _ = self.invoke(["check", "main.xq"], project)
+            self.assertEqual(code, 0)
+            self.assertIn("Syntax OK", output)
 
     def test_new_website_generates_browser_preview(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -110,7 +114,7 @@ class CliTests(unittest.TestCase):
             project = root / "site"
             self.assertEqual(code, 0)
             self.assertEqual(json.loads((project / "xenq.config").read_text())["kind"], "website")
-            with patch("pathlib.Path.cwd", return_value=project), patch("xenq_cli.cli._open_preview", return_value=False):
+            with patch("xenq_cli.cli._open_preview", return_value=False):
                 code, output, _ = self.invoke(["run", "main.xq"], project)
             self.assertEqual(code, 0)
             self.assertTrue((project / ".xenq" / "site" / "main" / "index.html").is_file())
