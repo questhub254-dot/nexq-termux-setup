@@ -6,7 +6,8 @@ A browser-based XENQ Studio starter with:
 - Cloud workspaces and projects
 - `.xq` file saving/loading
 - A custom alien-themed IDE layout with portable XENQ-token keyboard, CAPS, SPACE, TAB, ENTER and BACKSPACE
-- A deliberately small browser interpreter for the initial XENQ syntax
+- A browser interpreter for the existing XENQ declarations/output plus safe XENQ WEB preview nodes and XENQ PAINT styling
+- A sandboxed live website preview with desktop/mobile viewport controls and source-line diagnostics
 
 ## Requirements
 - Node.js 20 or newer (Node 22 LTS recommended)
@@ -26,6 +27,9 @@ A browser-based XENQ Studio starter with:
 
 6. Open the local URL printed by Vite.
 
+## XENQ PAINT
+The Studio starts with a working landing-page program in `examples/paint-landing-page.xq`. Press **RUN** to render it; edits also update the preview automatically. Read `XENQ_PAINT_GUIDE.md`, `XENQ_PAINT_SYNTAX.md`, and `XENQ_PAINT_EXAMPLES.md` for the supported grammar and current limitations. Parser and renderer regression tests run with `npm test`.
+
 Never put a Supabase secret/service-role key in this frontend. Only a publishable key or legacy anon key belongs here. Set the same two `VITE_` variables in Vercel Project Settings → Environment Variables for Preview and Production, then redeploy; Vite embeds them at build time.
 
 ## Production security checklist
@@ -36,7 +40,8 @@ Never put a Supabase secret/service-role key in this frontend. Only a publishabl
 - Never configure a service-role/secret key as a `VITE_` variable. Those values are shipped to browsers.
 
 ## Important current limitations
-- The interpreter is a learning prototype, not the complete XENQ language or a secure native compiler.
+- The browser interpreter remains a learning implementation, not the complete XENQ language or a native compiler. Its currently implemented WEB elements are containers, headings, paragraphs, and display-only buttons.
+- PAINT validates a documented property/value set. Gradients, hover rules, transitions, animations, responsive breakpoints, images, links, forms, and advanced flex/grid configuration are not implemented yet.
 - Cloud access depends on the database schema and RLS policies. Public visibility is read-only in this starter.
 - This project does not yet implement account email verification callbacks, password reset UI, team invitations, or a native `xenq` CLI.
 - Do not expose the Supabase secret key in the browser. For privileged operations, add a trusted server-side API later.

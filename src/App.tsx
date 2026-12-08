@@ -1,22 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react'
+import type { ChangeEvent, FormEvent, KeyboardEvent, UIEvent } from 'react'
 import { supabase, isSupabaseConfigured, supabaseConfigError } from './lib/supabase'
-import { runXenq } from './lib/interpreter'
 import type { AuthError, User } from '@supabase/supabase-js'
-import { Activity, ChevronDown, Cloud, Code2, Database, FileCode2, Folder, Keyboard, LogOut, Menu, Play, Plus, Save, Settings, Shield, Terminal, X } from 'lucide-react'
+import { Activity, BookOpen, ChevronDown, Cloud, Code2, Database, FileCode2, Folder, Keyboard, LogOut, Menu, MonitorPlay, Play, Plus, RefreshCw, Save, Settings, Shield, Terminal, X } from 'lucide-react'
+import { interpretXenq } from './lib/interpreter'
+import { paintLandingPageExample } from './lib/paintExample'
+import { renderPaintDocument } from './lib/paintRenderer'
+import { highlightLine } from './lib/xenqSyntax'
 
 type Workspace = { id: string; name: string; visibility: 'public' | 'private'; owner_id: string }
 type Project = { id: string; name: string; workspace_id: string; owner_id: string }
 type ProjectFile = { id: string; filename: string; content: string; project_id: string }
 
-const initialCode = `// Welcome to XENQ Studio
-qen name : Text @VEX "XENQ Studio"
-qen version : Text @VEX "0.2"
-
-zha @ITH "Welcome to " @ORU
-zha @ITH name @ORU
-zha @ITH version @ORU
-`
+const initialCode = paintLandingPageExample
 const glyphs = [
   ['NUL', '◇'], ['VEX', '⟐'], ['KOR', '⌬'], ['ZUL', '⋈'], ['ITH', '⟡'], ['ORU', '⧖'],
   ['SHA', '◈'], ['KETH', '⤺'], ['NEX', '⇢'], ['YUL', '∧'], ['VEK', '∨'], ['NOTH', '¬'],
@@ -76,6 +72,7 @@ export default function App() {
   const [activeProject, setActiveProject] = useState<Project | null>(null)
   const [activeFile, setActiveFile] = useState<ProjectFile | null>(null)
   const [code, setCode] = useState(initialCode)
+  const [analysis, setAnalysis] = useState(() => interpretXenq(initialCode))
   const [filename, setFilename] = useState('main.xq')
   const [output, setOutput] = useState<string[]>(['XENQ runtime ready. Press Run to execute the current file.'])
   const [error, setError] = useState('')
@@ -85,9 +82,18 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [showKeyboard, setShowKeyboard] = useState(true)
   const [terminalOpen, setTerminalOpen] = useState(true)
+  const [previewOpen, setPreviewOpen] = useState(true)
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop')
+  const [previewVersion, setPreviewVersion] = useState(0)
   const [notice, setNotice] = useState('Local editor ready')
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
+  const highlightRef = useRef<HTMLPreElement | null>(null)
   const [caps, setCaps] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAnalysis(interpretXenq(code)), 180)
+    return () => window.clearTimeout(timer)
+  }, [code])
 
   useEffect(() => {
     if (!supabase) { setAuthReady(true); return }
@@ -313,10 +319,19 @@ export default function App() {
       setOutput([]); setTerminalOpen(true)
       return
     }
-    const result = runXenq(code)
+    const result = interpretXenq(code)
+    setAnalysis(result)
     setOutput(result.output.length ? result.output : ['Program finished with no output.'])
-    setError(result.error ?? '')
+    const firstError = result.diagnostics.find(item => item.severity === 'error')
+    setError(firstError ? `${firstError.kind.toUpperCase()} line ${firstError.line}: ${firstError.message}` : '')
     setTerminalOpen(true)
+  }
+
+  function syncHighlightScroll(e: UIEvent<HTMLTextAreaElement>) {
+    if (highlightRef.current) {
+      highlightRef.current.scrollTop = e.currentTarget.scrollTop
+      highlightRef.current.scrollLeft = e.currentTarget.scrollLeft
+    }
   }
 
   function downloadFile() {
@@ -396,6 +411,8 @@ export default function App() {
   }
 
   const lines = useMemo(() => code.split('\n').length, [code])
+  const highlightedLines = useMemo(() => code.split('\n').map(highlightLine), [code])
+  const previewSrcDoc = useMemo(() => renderPaintDocument(analysis.document), [analysis])
 
   if (!isSupabaseConfigured) return <div className="setup-screen"><div className="setup-card"><div className="brand-mark">XQ</div><p className="eyebrow">INITIAL CONFIGURATION</p><h1>Connect your cloud core</h1><p>{supabaseConfigError}</p><p>Create <code>.env.local</code> locally or set the same values in Vercel Project Settings → Environment Variables.</p><pre>VITE_SUPABASE_URL=https://YOUR-PROJECT.supabase.co{'\n'}VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...</pre><p className="muted">Never use the secret/service-role key in this browser app. Restart the dev server after saving local values.</p></div></div>
 
@@ -426,8 +443,10 @@ export default function App() {
         <div className="sidebar-bottom"><div className="plan-tag"><Activity size={14}/> XENQ PREVIEW 0.2</div><div className="muted tiny">{notice}</div></div>
       </aside>}
       <main className="main-area">
-        <div className="editor-toolbar"><div className="crumb"><Code2 size={15}/> {activeProject?.name ?? 'LOCAL SANDBOX'} <span>/</span> <strong>{filename}</strong></div><div className="toolbar-actions"><label className="toolbar-button"><input type="file" accept=".xq,.txt" hidden onChange={openLocalFile}/><Folder size={15}/> Open</label><button className="toolbar-button" onClick={downloadFile}><Save size={15}/> Download</button><button className="toolbar-button" onClick={saveFile} disabled={busy}><Cloud size={15}/> {busy?'Saving…':'Save cloud'}</button><button className="toolbar-button" onClick={()=>setShowKeyboard(v=>!v)}><Keyboard size={15}/> Keyboard</button><button className="run-button" onClick={runCode}><Play size={14} fill="currentColor"/> RUN</button></div></div>
-        <div className="editor-wrap"><div className="line-numbers">{Array.from({length:Math.max(lines,1)},(_,i)=><div key={i}>{i+1}</div>)}</div><textarea id="code-editor" ref={editorRef} spellCheck={false} value={code} onChange={e=>{if(e.target.value.length<=MAX_SOURCE_CHARS)setCode(e.target.value);else setNotice('Editor limit reached (250,000 characters).')}} onKeyDown={handleEditorKeyDown} aria-label="XENQ code editor" /></div>
+        <div className="editor-toolbar"><div className="crumb"><Code2 size={15}/> {activeProject?.name ?? 'LOCAL SANDBOX'} <span>/</span> <strong>{filename}</strong></div><div className="toolbar-actions"><label className="toolbar-button"><input type="file" accept=".xq,.txt" hidden onChange={openLocalFile}/><Folder size={15}/> Open</label><button className="toolbar-button" onClick={downloadFile}><Save size={15}/> Download</button><button className="toolbar-button" onClick={saveFile} disabled={busy}><Cloud size={15}/> {busy?'Saving…':'Save cloud'}</button><button className="toolbar-button" onClick={()=>setShowKeyboard(v=>!v)}><Keyboard size={15}/> Keyboard</button><button className="toolbar-button" onClick={()=>setPreviewOpen(value=>!value)}><MonitorPlay size={15}/> {previewOpen?'Hide preview':'Preview'}</button><button className="run-button" onClick={runCode}><Play size={14} fill="currentColor"/> RUN</button></div></div>
+        <div className={`studio-panels ${previewOpen?'with-preview':''}`}>
+        <div className="editor-column">
+        <div className="editor-wrap"><div className="line-numbers">{Array.from({length:Math.max(lines,1)},(_,i)=><div key={i}>{i+1}</div>)}</div><div className="editor-surface"><pre ref={highlightRef} className="syntax-highlight" aria-hidden="true">{highlightedLines.map((parts, lineIndex)=> <span className="syntax-line" key={lineIndex}>{parts.map((part, partIndex)=><span className={`syntax-${part.kind}`} key={partIndex}>{part.text}</span>)}{lineIndex < highlightedLines.length - 1 ? '\n' : ''}</span>)}</pre><textarea id="code-editor" ref={editorRef} spellCheck={false} value={code} onChange={e=>{if(e.target.value.length<=MAX_SOURCE_CHARS)setCode(e.target.value);else setNotice('Editor limit reached (250,000 characters).')}} onScroll={syncHighlightScroll} onKeyDown={handleEditorKeyDown} aria-label="XENQ code editor" /></div></div>
         {showKeyboard && <section className="keyboard-panel">
           <div className="panel-heading"><span><Keyboard size={15}/> XENQ KEYBOARD</span><button className="tiny-icon" onClick={()=>setShowKeyboard(false)} title="Hide keyboard"><X size={15}/></button></div>
           <div className="glyph-grid">{glyphs.map(([name, symbol])=><button key={name} className="glyph-key" onClick={()=>pressKeyboardKey(`GLYPH:@${name}`)} title={`Insert @${name}`}><span className="glyph-symbol">{symbol}</span><small>@{name}</small></button>)}</div>
@@ -444,6 +463,22 @@ export default function App() {
           <div className="keyboard-note">Glyph keys insert portable XENQ tokens such as @NUL and @VEX, so they work across devices without installing a special font. CAPS, SPACE, TAB, ENTER and BACKSPACE edit at the current cursor.</div>
         </section>}
         <section className={`terminal-panel ${terminalOpen?'':'collapsed'}`}><div className="panel-heading"><span><Terminal size={15}/> XENQ TERMINAL</span><div className="terminal-controls"><span className="terminal-state">BROWSER RUNTIME</span><button className="tiny-icon" onClick={()=>setTerminalOpen(!terminalOpen)}><ChevronDown size={15}/></button></div></div>{terminalOpen && <div className="terminal-body"><div className="terminal-line"><span className="prompt">xenq&gt;</span> run {filename}</div>{output.map((line,i)=><div className="output-line" key={i}>{line}</div>)}{error && <div className="error-line">ERROR: {error}</div>}</div>}</section>
+        </div>
+        {previewOpen && <aside className="paint-preview" aria-label="XENQ PAINT live preview">
+          <div className="preview-toolbar"><div className="panel-heading"><span><MonitorPlay size={15}/> XENQ PAINT PREVIEW</span><button className="tiny-icon" onClick={()=>setPreviewVersion(value=>value+1)} title="Refresh preview"><RefreshCw size={14}/></button></div><div className="preview-size-controls"><button className={previewDevice==='desktop'?'active':''} onClick={()=>setPreviewDevice('desktop')}>DESKTOP</button><button className={previewDevice==='mobile'?'active':''} onClick={()=>setPreviewDevice('mobile')}>MOBILE</button><span>{previewDevice==='mobile'?'390 px':'FLUID'}</span></div></div>
+          <div className={`preview-viewport ${previewDevice}`}><iframe key={previewVersion} title="Rendered XENQ PAINT website preview" sandbox="" srcDoc={previewSrcDoc} /></div>
+          <div className="paint-diagnostics" aria-live="polite">
+            {analysis.diagnostics.length === 0 ? <div className="diagnostic-ok">PAINT + XENQ checks clear</div> : <>
+              {(['code','web','paint'] as const).map(kind=>{
+                const items=analysis.diagnostics.filter(item=>item.kind===kind)
+                if (!items.length) return null
+                return <div className={`diagnostic-group ${kind}`} key={kind}><strong>{kind==='code'?'XENQ CODE':kind==='web'?'XENQ WEB':'XENQ PAINT'} · {items.length}</strong>{items.map((item,index)=><div key={`${item.line}-${index}`} className={item.severity}><span>Ln {item.line}</span> {item.message}</div>)}</div>
+              })}
+            </>}
+          </div>
+          <details className="paint-help"><summary><BookOpen size={14}/> PAINT QUICK GUIDE</summary><p>Declare render targets with <code>web heading</code>, <code>web paragraph</code>, <code>web button</code>, or <code>web container</code>. Then style their IDs.</p><p><code>back "#10101c"</code> sets the page; <code>rang title "#ff3399"</code>, <code>size title 38</code>, <code>font title "Orbitron"</code>, <code>space panel padding 20</code>, and <code>glow title "#ff3399"</code> style targets.</p><p>All supported syntax and command limits are in XENQ_PAINT_GUIDE.md.</p></details>
+        </aside>}
+        </div>
       </main>
     </div>
     <footer className="statusbar"><span><span className="status-dot"></span> XENQ READY</span><span><Database size={13}/> {user.email}</span><span>UTF-8</span><span>Ln {lines}</span><span>LANGUAGE: XENQ</span></footer>
