@@ -15,13 +15,14 @@ from pathlib import Path
 
 from . import __version__
 from .runtime import ExecutionResult, check_source, execute_source, read_source_file, run_file
+from .server import make_preview_server
 from .web import render_html
 
 STARTER = '''// A small XENQ program
 qen name : Text @VEX "XENQ"
 zha @ITH "Hello from " name "!" @ORU
 '''
-WEBSITE_STARTER = '''// XENQ WEB + PAINT starter. Run with: xenq run main.xq
+WEBSITE_STARTER = '''// XENQ WEB + PAINT starter. Run with: xenq serve main.xq
 web page "My XENQ Website"
 web container site
 web heading brand "MY WEBSITE" in site
@@ -51,6 +52,8 @@ HELP = f'''XENQ Runtime v{__version__}
 Usage:
   xenq                       Start the interactive XENQ terminal
   xenq run <file.xq>         Run a XENQ program
+    xenq run <file.xq> --serve Run and serve its WEB page on localhost
+    xenq serve [file.xq]       Serve a WEB page on localhost until Ctrl+C
   xenq new <name>            Create a project (use --website for WEB starter)
   xenq init                  Initialize the current directory
   xenq check <file.xq>       Check syntax without running the program
@@ -61,7 +64,7 @@ Usage:
   xenq --version             Show the runtime version
   xenq help                  Show this help
 
-Interactive commands: help, clear, history, reset, run <file.xq>, check <file.xq>, exit
+Interactive commands: help, clear, history, reset, run <file.xq>, check <file.xq>, serve [file.xq], exit
 '''
 PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -164,13 +167,94 @@ def _open_preview(path: Path) -> bool:
         return False
 
 
-def _run(path_value: str, open_browser: bool = True) -> int:
+
+def _open_url(url: str) -> bool:
+    for command in ("termux-open-url", "xdg-open"):
+        executable = shutil.which(command)
+        if not executable:
+            continue
+        try:
+            import subprocess
+            subprocess.Popen([executable, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except OSError:
+            continue
+    try:
+        return webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        return False
+
+
+def _write_web_preview(source_path: Path, result: ExecutionResult) -> Path:
+    if not result.has_web:
+        raise CliError("This XENQ file has no WEB elements. Add `web page` and a `web container` before serving it.")
+    if result.errors:
+        raise CliError("The WEB preview cannot start while the source has errors.")
+    preview = _preview_path(source_path)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=preview.parent, prefix=".index-", suffix=".tmp", delete=False
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(render_html(result.program, result.styles))
+        os.replace(temporary_path, preview)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    return preview
+
+
+def _serve_result(source_path: Path, result: ExecutionResult, port: int, open_browser: bool) -> int:
+    valid = _validate_result(result)
+    if not valid:
+        return 1
+    if not result.has_web:
+        print("xenq: this file has no WEB elements; add `web page` and WEB elements before serving it.", file=sys.stderr)
+        return 2
+    for line in result.output:
+        print(line)
+    try:
+        preview = _write_web_preview(source_path, result)
+        server = make_preview_server(preview, port)
+    except (CliError, OSError, ValueError) as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+
+    host, bound_port = server.server_address[:2]
+    url = f"http://{host}:{bound_port}/"
+    print(f"XENQ website is running at {url}", flush=True)
+    print("Keep Termux open while the site is running. Press Ctrl+C to stop the server.", flush=True)
+    if open_browser and not _open_url(url):
+        print("Could not open the browser automatically. Enter the URL above in Android Chrome.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nXENQ local website stopped.")
+    finally:
+        server.server_close()
+    return 0
+
+
+def _serve(path_value: str = "main.xq", port: int = 8000, open_browser: bool = True) -> int:
     try:
         source_path = _project_file(path_value)
         result = run_file(source_path)
     except (CliError, OSError, ValueError) as error:
         print(f"xenq: {error}", file=sys.stderr)
         return 2
+    return _serve_result(source_path, result, port, open_browser)
+
+
+def _run(path_value: str, open_browser: bool = True, serve_web: bool = False, port: int = 8000) -> int:
+    try:
+        source_path = _project_file(path_value)
+        result = run_file(source_path)
+    except (CliError, OSError, ValueError) as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+    if serve_web:
+        return _serve_result(source_path, result, port, open_browser)
     valid = _validate_result(result)
     if valid:
         for line in result.output:
@@ -180,18 +264,7 @@ def _run(path_value: str, open_browser: bool = True) -> int:
             print("WEB preview skipped because the source has errors.", file=sys.stderr)
         else:
             try:
-                preview = _preview_path(source_path)
-                temporary_path: Path | None = None
-                try:
-                    with tempfile.NamedTemporaryFile(
-                        mode="w", encoding="utf-8", dir=preview.parent, prefix=".index-", suffix=".tmp", delete=False
-                    ) as temporary_file:
-                        temporary_path = Path(temporary_file.name)
-                        temporary_file.write(render_html(result.program, result.styles))
-                    os.replace(temporary_path, preview)
-                finally:
-                    if temporary_path is not None:
-                        temporary_path.unlink(missing_ok=True)
+                preview = _write_web_preview(source_path, result)
                 print(f"XENQ WEB preview written to {preview}")
                 if open_browser and not _open_preview(preview):
                     print("Could not open a browser automatically. Open the preview file shown above in Android Chrome.")
@@ -367,7 +440,7 @@ def _interactive() -> int:
             print("Goodbye.")
             return 0
         if command == "help":
-            print("Enter XENQ statements directly. Built-ins: help, clear, history, reset, run <file.xq>, check <file.xq>, exit.")
+            print("Enter XENQ statements directly. Built-ins: help, clear, history, reset, run <file.xq> [--serve], check <file.xq>, serve [file.xq], exit.")
             print('Example: zha @ITH "Hello from XENQ!" @ORU')
             continue
         if command in {"clear", "cls"}:
@@ -385,13 +458,38 @@ def _interactive() -> int:
             print("Session variables cleared.")
             continue
         if command.startswith("run "):
-            _run(stripped[4:].strip())
+            parts = stripped.split()
+            if len(parts) == 2:
+                _run(parts[1])
+            elif len(parts) in {3, 5} and parts[2] == "--serve":
+                port = 8000
+                if len(parts) == 5 and parts[3] == "--port" and parts[4].isdigit():
+                    port = int(parts[4])
+                elif len(parts) == 5:
+                    print("Usage: run <file.xq> [--serve [--port PORT]]", file=sys.stderr)
+                    continue
+                _run(parts[1], serve_web=True, port=port)
+            else:
+                print("Usage: run <file.xq> [--serve [--port PORT]]", file=sys.stderr)
             continue
         if command.startswith("check "):
             _check(stripped[6:].strip())
             continue
         if command.startswith("studio"):
             _studio()
+            continue
+        if command == "serve" or command.startswith("serve "):
+            parts = stripped.split()
+            if len(parts) == 1:
+                _serve()
+            elif len(parts) == 2 and parts[1] != "--port":
+                _serve(parts[1])
+            elif len(parts) == 3 and parts[1] == "--port" and parts[2].isdigit():
+                _serve(port=int(parts[2]))
+            elif len(parts) == 4 and parts[2] == "--port" and parts[3].isdigit():
+                _serve(parts[1], port=int(parts[3]))
+            else:
+                print("Usage: serve [file.xq] [--port PORT]", file=sys.stderr)
             continue
         if command.startswith("xenq ") or command.startswith("new ") or command == "init" or command.startswith("init "):
             print("These are Termux shell commands, not XENQ statements. Type `exit`, then run the command at the normal `$` prompt.")
@@ -421,6 +519,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("argument", nargs="?")
     parser.add_argument("extra", nargs="*")
     parser.add_argument("--website", action="store_true", help="create a XENQ WEB starter")
+    parser.add_argument("--serve", action="store_true", help="serve a WEB page on localhost while xenq run is active")
+    parser.add_argument("--port", type=int, default=8000, help="localhost preview port (default: 8000; 0 selects a free port)")
     return parser
 
 
@@ -439,9 +539,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.website and command not in {"new", "init"}:
             raise CliError("The --website option is only valid with `xenq new` or `xenq init`.")
         if command == "run":
-            if not args.argument or args.extra:
-                raise CliError("Usage: xenq run <file.xq>")
-            return _run(args.argument)
+            if (not args.argument or args.extra or (args.port != 8000 and not args.serve)):
+                raise CliError("Usage: xenq run <file.xq> [--serve] [--port PORT]")
+            if not 0 <= args.port <= 65_535:
+                raise CliError("Port must be from 0 to 65535.")
+            return _run(args.argument, serve_web=args.serve, port=args.port)
+        if command == "serve":
+            if args.website or args.serve or args.extra or (args.argument and not args.argument.lower().endswith(".xq")):
+                raise CliError("Usage: xenq serve [file.xq] [--port PORT]")
+            if not 0 <= args.port <= 65_535:
+                raise CliError("Port must be from 0 to 65535.")
+            return _serve(args.argument or "main.xq", port=args.port)
         if command == "check":
             if not args.argument or args.extra:
                 raise CliError("Usage: xenq check <file.xq>")

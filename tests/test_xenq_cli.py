@@ -4,13 +4,17 @@ import io
 import json
 import os
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
 from xenq_cli.cli import _render_intro, main
 from xenq_cli.parser import parse
 from xenq_cli.runtime import check_source, execute_source
+from xenq_cli.server import make_preview_server
 from xenq_cli.web import render_html
 
 
@@ -44,6 +48,28 @@ size title 30
         self.assertNotIn("<script>alert", html)
         self.assertIn("script-src 'none'", html)
         self.assertIn("color:#ff55aa", html)
+
+    def test_localhost_server_serves_preview_and_rejects_other_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            preview = Path(temporary) / "index.html"
+            preview.write_text("<!doctype html><h1>Local XENQ site</h1>", encoding="utf-8")
+            server = make_preview_server(preview, 0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                host, port = server.server_address[:2]
+                self.assertEqual(host, "127.0.0.1")
+                with urllib.request.urlopen(f"http://{host}:{port}/", timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("Local XENQ site", response.read().decode())
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(f"http://{host}:{port}/secret", timeout=3)
+                self.assertEqual(error.exception.code, 404)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
 
     def test_unsupported_statement_is_not_executed(self) -> None:
         result = execute_source('shell "echo unsafe"')
@@ -81,6 +107,17 @@ class CliTests(unittest.TestCase):
             code, output, _ = self.invoke(["help"], cwd)
             self.assertEqual(code, 0)
             self.assertIn("xenq run <file.xq>", output)
+
+    def test_run_serve_options_are_routed_to_localhost_mode(self) -> None:
+        with patch("xenq_cli.cli._run", return_value=0) as run:
+            self.assertEqual(main(["run", "main.xq", "--serve", "--port", "8123"]), 0)
+        run.assert_called_once_with("main.xq", serve_web=True, port=8123)
+        with patch("xenq_cli.cli._serve", return_value=0) as serve:
+            self.assertEqual(main(["serve", "site.xq", "--port", "8124"]), 0)
+        serve.assert_called_once_with("site.xq", port=8124)
+        with patch("xenq_cli.cli._serve", return_value=0) as serve:
+            self.assertEqual(main(["serve", "--port", "0"]), 0)
+        serve.assert_called_once_with("main.xq", port=0)
 
     def test_alien_intro_has_symbols_and_optional_terminal_color(self) -> None:
         plain = _render_intro(False)

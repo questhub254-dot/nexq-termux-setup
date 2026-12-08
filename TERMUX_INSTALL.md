@@ -57,7 +57,13 @@ xenq check main.xq
 xenq run main.xq
 ```
 
-The run writes `.xenq/site/main/index.html`. If Termux:API or a compatible browser opener is available, XENQ asks Android to open the preview. Otherwise open the printed file path in a browser. It is a static preview, not a hosted website.
+`xenq run main.xq` writes `.xenq/site/main/index.html` as a static preview file. To run it as an actual local website over HTTP, use:
+
+```sh
+xenq serve main.xq
+```
+
+XENQ starts a loopback-only server at `http://127.0.0.1:8000/` and attempts to open Android's browser. Keep Termux open while testing; press **Ctrl+C** in Termux to stop it. In another Termux session or on the same phone, open the printed localhost URL. Use `--port 0` to have XENQ select a free port, or `xenq run main.xq --serve --port 8080` to choose one. The server serves only the generated page, binds to localhost (not the Wi-Fi network), and does not make the site publicly hosted.
 
 ## Use the interactive terminal
 

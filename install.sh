@@ -14,7 +14,7 @@ if [[ "${PREFIX%/}" != "$PREFIX" || "$PREFIX" == "/" ]]; then
 fi
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-if [[ ! -f "$SCRIPT_DIR/xenq_cli/cli.py" || ! -f "$SCRIPT_DIR/xenq_cli/__init__.py" ]]; then
+if [[ ! -f "$SCRIPT_DIR/xenq_cli/cli.py" || ! -f "$SCRIPT_DIR/xenq_cli/server.py" || ! -f "$SCRIPT_DIR/xenq_cli/__init__.py" ]]; then
   fail 'Run install.sh from the XENQ source checkout; xenq_cli runtime files are missing.'
 fi
 

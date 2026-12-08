@@ -7,7 +7,9 @@ The commands below are implemented by `xenq_cli`. Examples assume XENQ is instal
 | `xenq` | Starts the interactive XENQ prompt. | `0` on normal exit. |
 | `xenq --version` | Prints the runtime version. | `0`. |
 | `xenq help` | Lists available commands and REPL built-ins. | `0`. |
-| `xenq run hello.xq` | Reads UTF-8 `.xq`, executes supported declarations/output, reports diagnostics, and previews WEB+PAINT if present. | `0` success, `1` source errors, `2` file/usage errors. |
+| `xenq run hello.xq` | Reads UTF-8 `.xq`, executes supported declarations/output, reports diagnostics, and writes a WEB+PAINT preview when present. | `0` success, `1` source errors, `2` file/usage errors. |
+| `xenq run hello.xq --serve [--port 8000]` | Generates the WEB preview and serves it at `http://127.0.0.1:PORT/` until Ctrl+C. Port `0` picks an available port. | `0` after stopping, `1` source errors, `2` file/server errors. |
+| `xenq serve [main.xq] [--port 8000]` | Runs the WEB source and starts the loopback server. This command blocks while the site is running. | Same as `run --serve`. |
 | `xenq check hello.xq` | Parses and validates without printing program output or writing a preview. | `0` clean, `1` source errors, `2` file/usage errors. |
 | `xenq new hello` | Creates `hello/main.xq`, `README.md`, and `xenq.config`; refuses existing paths. | `0` success, `2` invalid name or filesystem failure. |
 | `xenq new hello --website` | Creates the same structure with WEB/PAINT example source. | As above. |
@@ -25,11 +27,13 @@ The commands below are implemented by `xenq_cli`. Examples assume XENQ is instal
 - `history` — print input entered during this session.
 - `reset` — clear variables and input history for the current XENQ session.
 - `run <file.xq>` — execute a source file.
+- `run <file.xq> --serve` — run and serve a WEB project on localhost.
+- `serve [file.xq]` — run the current/default source and start its local website.
 - `check <file.xq>` — syntax-check a source file.
 - `studio` — open the configured Studio URL.
 - `exit` / `quit` — leave the REPL.
 
-The REPL evaluates XENQ statements only; it does not dispatch shell commands. Each input line is parsed as one statement. The runtime keeps history for the current session; persistent history storage is not currently configured.
+The REPL evaluates XENQ statements only; it does not dispatch shell commands. Each input line is parsed as one statement. The runtime keeps history for the current session; persistent history storage is not currently configured. Within the REPL, `serve [file.xq] [--port PORT]` starts the local site and occupies the prompt until stopped with Ctrl+C.
 
 ## Project safety
 

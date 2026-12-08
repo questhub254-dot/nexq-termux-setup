@@ -10,7 +10,8 @@ The Termux runtime is a dependency-free Python implementation of a deliberately 
 - `xenq_cli/runtime.py` evaluates declaration values and `zha` output; it performs no `eval`, shell execution, or arbitrary code execution.
 - `xenq_cli/paint.py` validates PAINT command arguments and compiles only allowed CSS properties/values.
 - `xenq_cli/web.py` emits an escaped, script-free HTML preview for supported WEB nodes.
-- `xenq_cli/cli.py` implements the REPL, commands, files, project generation, Studio URL, and safe uninstall.
+- `xenq_cli/server.py` serves the generated preview over a loopback-only HTTP server.
+- `xenq_cli/cli.py` implements the REPL, commands, files, project generation, localhost server, Studio URL, and safe uninstall.
 - `install.sh` installs the standard-library runtime and a launcher under `$PREFIX`.
 
 The CLI is separate from the React/Supabase Studio app. It has no Supabase client, service key, npm requirement, or local server dependency.
@@ -53,6 +54,8 @@ Supported nodes: `container`, `heading`, `paragraph`, and display-only `button`.
 ### XENQ PAINT
 
 The CLI uses the XENQ command vocabulary and compiler rules: `rang`, `back`, `size`, `font`, `align`, `space`, `glow`, `bord`, `width`, `height`, `round`, `opacity`, `shadow`, `display`, and `position`. Unknown targets, unsupported values, and invalid numbers generate PAINT diagnostics. Repeated valid properties replace earlier styles and warn. Browser rendering is static and contains no script.
+
+Run `xenq serve main.xq` or `xenq run main.xq --serve` to serve the generated page over HTTP at `127.0.0.1`. Add `--port 8080` to choose another port, or use `--port 0` to have the OS select a free port. The loopback server only returns the generated `index.html`; it is not exposed to other devices and stops with Ctrl+C.
 
 Supported values and limits match [XENQ_PAINT_SYNTAX.md](XENQ_PAINT_SYNTAX.md). This runtime does not currently implement gradients, forms, images, routing, links, event handlers, animations, responsive breakpoints, input fields, or real website authentication. It does not claim unsupported syntax works.
 
