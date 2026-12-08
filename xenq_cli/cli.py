@@ -1,0 +1,485 @@
+"""Command-line interface for XENQ on Termux and other Python 3 systems."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import urllib.parse
+import webbrowser
+from pathlib import Path
+
+from . import __version__
+from .runtime import ExecutionResult, check_source, execute_source, read_source_file, run_file
+from .web import render_html
+
+STARTER = '''// A small XENQ program
+qen name : Text @VEX "XENQ"
+zha @ITH "Hello from " name "!" @ORU
+'''
+WEBSITE_STARTER = '''// XENQ WEB + PAINT starter. Run with: xenq run main.xq
+web page "My XENQ Website"
+web container site
+web heading brand "MY WEBSITE" in site
+web paragraph tagline "Create beyond limits." in site
+web container card in site
+web paragraph message "Built with XENQ WEB and styled by XENQ PAINT." in card
+web button action "EXPLORE" in card
+
+back "#10101c"
+width site 720
+space site gap 20
+rang brand "#ff55aa"
+size brand 34
+font brand "Orbitron"
+glow brand "#ff3399" 18
+back card "#1c1b2b"
+space card padding 24
+round card 16
+bord card "#49304d" 1
+shadow card "#090711" 18
+rang message "#e4ddec"
+back action "#e83e9a"
+round action 9
+'''
+HELP = f'''XENQ Runtime v{__version__}
+
+Usage:
+  xenq                       Start the interactive XENQ terminal
+  xenq run <file.xq>         Run a XENQ program
+  xenq new <name>            Create a project (use --website for WEB starter)
+  xenq init                  Initialize the current directory
+  xenq check <file.xq>       Check syntax without running the program
+  xenq studio                Open the configured XENQ Studio URL
+  xenq config studio-url URL Save a Studio URL for `xenq studio`
+  xenq update                Check for a verified update source
+  xenq uninstall             Remove installed runtime after confirmation
+  xenq --version             Show the runtime version
+  xenq help                  Show this help
+
+Interactive commands: help, clear, history, reset, run <file.xq>, check <file.xq>, exit
+'''
+PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+class CliError(Exception):
+    """An expected user-facing CLI error."""
+
+
+def _print_diagnostics(result: ExecutionResult) -> None:
+    for diagnostic in result.program.diagnostics:
+        prefix = "WARNING" if diagnostic.severity == "warning" else "ERROR"
+        print(f"{prefix}: {diagnostic}", file=sys.stderr if diagnostic.severity == "error" else sys.stdout)
+
+
+def _validate_result(result: ExecutionResult) -> bool:
+    _print_diagnostics(result)
+    return not result.errors
+
+
+def _safe_project_path(name: str, parent: Path) -> Path:
+    if not PROJECT_NAME.fullmatch(name) or name in {".", ".."}:
+        raise CliError("Project name must be 1–64 letters, numbers, hyphens, or underscores, and start with a letter or number.")
+    root = parent.resolve()
+    target = root / name
+    if target.exists() or target.is_symlink():
+        raise CliError(f"Refusing to overwrite existing path: {target}")
+    if target.resolve().parent != root:
+        raise CliError("Project path must remain inside the current directory.")
+    return target
+
+
+def _create_project(destination: Path, website: bool = False) -> None:
+    staging = destination.parent / f".xenq-create-{destination.name}-{os.getpid()}"
+    if staging.exists() or staging.is_symlink():
+        raise CliError(f"Refusing to overwrite existing staging path: {staging}")
+    try:
+        staging.mkdir(mode=0o700)
+        source = WEBSITE_STARTER if website else STARTER
+        (staging / "main.xq").write_text(source, encoding="utf-8")
+        (staging / "README.md").write_text(
+            f"# {destination.name}\n\nCreated with XENQ Runtime v{__version__}.\n\nRun the program with `xenq run main.xq`.\n",
+            encoding="utf-8",
+        )
+        config = {"name": destination.name, "version": 1, "kind": "website" if website else "program"}
+        (staging / "xenq.config").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        staging.rename(destination)
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _project_file(path_value: str) -> Path:
+    path = Path(path_value).expanduser()
+    if path.suffix.lower() != ".xq":
+        raise CliError("XENQ source files must use the .xq extension.")
+    if not path.exists():
+        raise CliError(f"File not found: {path_value}")
+    if path.is_dir():
+        raise CliError(f"Expected a file, but got a directory: {path_value}")
+    return path
+
+
+def _preview_path(source: Path) -> Path:
+    cwd = Path.cwd().resolve()
+    base = cwd / ".xenq"
+    site_root = base / "site"
+    for candidate in (base, site_root):
+        if candidate.is_symlink():
+            raise CliError(f"Refusing to write through symlink: {candidate}")
+        if candidate.exists() and not candidate.is_dir():
+            raise CliError(f"Expected a directory: {candidate}")
+    output_dir = site_root / source.stem
+    if output_dir.exists() and output_dir.is_symlink():
+        raise CliError(f"Refusing to write through symlink: {output_dir}")
+    resolved = output_dir.resolve()
+    if cwd not in resolved.parents:
+        raise CliError("Preview path must remain inside the current directory.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / "index.html"
+    if output_file.is_symlink() or (output_file.exists() and not output_file.is_file()):
+        raise CliError(f"Refusing to overwrite unsafe preview path: {output_file}")
+    return output_file
+
+
+def _open_preview(path: Path) -> bool:
+    url = path.resolve().as_uri()
+    for command in ("termux-open", "termux-open-url", "xdg-open"):
+        executable = shutil.which(command)
+        if not executable:
+            continue
+        try:
+            import subprocess
+            subprocess.Popen([executable, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except OSError:
+            continue
+    try:
+        return webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        return False
+
+
+def _run(path_value: str, open_browser: bool = True) -> int:
+    try:
+        source_path = _project_file(path_value)
+        result = run_file(source_path)
+    except (CliError, OSError, ValueError) as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+    valid = _validate_result(result)
+    if valid:
+        for line in result.output:
+            print(line)
+    if result.has_web:
+        if not valid:
+            print("WEB preview skipped because the source has errors.", file=sys.stderr)
+        else:
+            try:
+                preview = _preview_path(source_path)
+                temporary_path: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="w", encoding="utf-8", dir=preview.parent, prefix=".index-", suffix=".tmp", delete=False
+                    ) as temporary_file:
+                        temporary_path = Path(temporary_file.name)
+                        temporary_file.write(render_html(result.program, result.styles))
+                    os.replace(temporary_path, preview)
+                finally:
+                    if temporary_path is not None:
+                        temporary_path.unlink(missing_ok=True)
+                print(f"XENQ WEB preview written to {preview}")
+                if open_browser and not _open_preview(preview):
+                    print("Could not open a browser automatically. Open the preview file shown above in Android Chrome.")
+            except (CliError, OSError) as error:
+                print(f"xenq: could not write the WEB preview: {error}", file=sys.stderr)
+                return 2
+    return 1 if not valid else 0
+
+
+def _check(path_value: str) -> int:
+    try:
+        source_path = _project_file(path_value)
+        result = check_source(read_source_file(source_path))
+    except (CliError, OSError, UnicodeError, ValueError) as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+    if not _validate_result(result):
+        return 1
+    suffix = f" ({len(result.program.statements)} statements)" if result.program.statements else ""
+    print(f"Syntax OK: {source_path}{suffix}")
+    return 0
+
+
+def _config_path() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "xenq" / "config.json"
+
+
+def _ensure_safe_config_path(path: Path) -> None:
+    if path.parent.is_symlink() or path.is_symlink():
+        raise CliError(f"Refusing to read or write configuration through a symlink: {path}")
+
+
+def _read_config() -> dict[str, str]:
+    path = _config_path()
+    try:
+        _ensure_safe_config_path(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        value = data.get("studio_url") if isinstance(data, dict) else None
+        return {"studio_url": value} if isinstance(value, str) and len(value) <= 2_048 else {}
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeError, OSError):
+        return {}
+
+
+def _valid_studio_url(value: str) -> bool:
+    if any(character.isspace() or ord(character) < 32 for character in value) or "\\" in value:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(value)
+        return parsed.scheme in {"https", "http"} and bool(parsed.hostname) and parsed.port != 0 and not parsed.username and not parsed.password
+    except ValueError:
+        return False
+
+
+def _studio(url_value: str | None = None) -> int:
+    try:
+        config = _read_config()
+    except CliError as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+    url = url_value or os.environ.get("XENQ_STUDIO_URL") or config.get("studio_url")
+    if not url:
+        print("XENQ Studio is not configured. Set XENQ_STUDIO_URL or run `xenq config studio-url https://your-studio.example`.")
+        return 1
+    if not _valid_studio_url(url):
+        print("xenq: Studio URL must be an http:// or https:// URL without embedded credentials.", file=sys.stderr)
+        return 2
+    opener = shutil.which("termux-open-url") or shutil.which("xdg-open")
+    if opener:
+        try:
+            import subprocess
+            subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print(f"Opening XENQ Studio: {url}")
+            return 0
+        except OSError as error:
+            print(f"xenq: could not open browser: {error}", file=sys.stderr)
+            return 2
+    if webbrowser.open(url):
+        print(f"Opening XENQ Studio: {url}")
+        return 0
+    print("No browser opener found. Install Termux:API or open this URL manually:")
+    print(url)
+    return 1
+
+
+def _uninstall() -> int:
+    prefix = os.environ.get("PREFIX")
+    if not prefix:
+        print("xenq: PREFIX is not set; refusing to guess which installation to remove.", file=sys.stderr)
+        return 2
+    expected_home = Path(prefix) / "share" / "xenq"
+    configured_home = Path(os.environ.get("XENQ_HOME", expected_home))
+    launcher = Path(prefix) / "bin" / "xenq"
+    if (configured_home.absolute() != expected_home.absolute() or expected_home.is_symlink()
+            or launcher.is_symlink() or (launcher.exists() and not launcher.is_file())):
+        print("xenq: installation path does not match PREFIX; refusing to remove files.", file=sys.stderr)
+        return 2
+    try:
+        answer = input(f"Remove XENQ runtime at {expected_home} and launcher {launcher}? User projects will not be deleted. [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\nUninstall cancelled.")
+        return 0
+    if answer not in {"y", "yes"}:
+        print("Uninstall cancelled.")
+        return 0
+    try:
+        shutil.rmtree(expected_home)
+        if launcher.is_file():
+            launcher.unlink()
+    except OSError as error:
+        print(f"xenq: uninstall incomplete: {error}", file=sys.stderr)
+        return 2
+    print("XENQ runtime and launcher removed. Your projects were left untouched.")
+    return 0
+
+
+def _interactive() -> int:
+    try:
+        import readline  # noqa: F401 - enables terminal arrow-key history when available
+        readline.set_auto_history(True)
+    except ImportError:
+        pass
+    print("╔════════════════════════════════════╗")
+    print("║          XENQ LANGUAGE             ║")
+    print("║       CREATE BEYOND LIMITS         ║")
+    print("╚════════════════════════════════════╝")
+    print(f"\nXENQ Runtime v{__version__}")
+    print("Type help for commands. Type exit to close.\n")
+    session: list[str] = []
+    previous_output_count = 0
+    history: list[str] = []
+    shown_diagnostics: set[str] = set()
+    while True:
+        try:
+            line = input("XENQ > ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nGoodbye.")
+            return 0
+        stripped = line.strip()
+        if not stripped:
+            continue
+        command = stripped.lower()
+        if command in {"exit", "quit"}:
+            print("Goodbye.")
+            return 0
+        if command == "help":
+            print("Enter XENQ statements directly. Built-ins: help, clear, history, reset, run <file.xq>, check <file.xq>, exit.")
+            print('Example: zha @ITH "Hello from XENQ!" @ORU')
+            continue
+        if command in {"clear", "cls"}:
+            print("\033[2J\033[H", end="", flush=True)
+            continue
+        if command == "history":
+            for index, item in enumerate(history, start=1):
+                print(f"{index}: {item}")
+            continue
+        if command == "reset":
+            session.clear()
+            history.clear()
+            previous_output_count = 0
+            shown_diagnostics.clear()
+            print("Session variables cleared.")
+            continue
+        if command.startswith("run "):
+            _run(stripped[4:].strip())
+            continue
+        if command.startswith("check "):
+            _check(stripped[6:].strip())
+            continue
+        if command.startswith("studio"):
+            _studio()
+            continue
+        history.append(stripped)
+        candidate = [*session, stripped]
+        result = execute_source("\n".join(candidate))
+        unseen = [item for item in result.program.diagnostics if str(item) not in shown_diagnostics]
+        for item in unseen:
+            prefix = "WARNING" if item.severity == "warning" else "ERROR"
+            print(f"{prefix}: {item}", file=sys.stderr if item.severity == "error" else sys.stdout)
+            if item.severity == "warning":
+                shown_diagnostics.add(str(item))
+        if any(item.severity == "error" for item in unseen):
+            continue
+        session.append(stripped)
+        for value in result.output[previous_output_count:]:
+            print(value)
+        previous_output_count = len(result.output)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="xenq", add_help=False, description="XENQ language command-line runtime")
+    parser.add_argument("--version", action="store_true", help="show runtime version")
+    parser.add_argument("command", nargs="?")
+    parser.add_argument("argument", nargs="?")
+    parser.add_argument("extra", nargs="*")
+    parser.add_argument("--website", action="store_true", help="create a XENQ WEB starter")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    command = args.command
+    if args.version or command in {"--version", "-V"}:
+        print(f"XENQ Runtime v{__version__}")
+        return 0
+    if command in {None, ""}:
+        return _interactive()
+    if command in {"help", "-h", "--help"}:
+        print(HELP, end="")
+        return 0
+    try:
+        if args.website and command not in {"new", "init"}:
+            raise CliError("The --website option is only valid with `xenq new` or `xenq init`.")
+        if command == "run":
+            if not args.argument or args.extra:
+                raise CliError("Usage: xenq run <file.xq>")
+            return _run(args.argument)
+        if command == "check":
+            if not args.argument or args.extra:
+                raise CliError("Usage: xenq check <file.xq>")
+            return _check(args.argument)
+        if command == "new":
+            if not args.argument:
+                raise CliError("Usage: xenq new <project-name> [--website]")
+            website = args.website
+            if args.extra:
+                raise CliError("Unexpected arguments. Usage: xenq new <project-name> [--website]")
+            destination = _safe_project_path(args.argument, Path.cwd())
+            _create_project(destination, website)
+            print(f"Created XENQ {'website' if website else 'project'}: {destination}")
+            print(f"Next: cd {destination.name} && xenq run main.xq")
+            return 0
+        if command == "init":
+            if args.argument or args.extra:
+                raise CliError("Usage: xenq init [--website]")
+            website = args.website
+            paths = [Path.cwd() / name for name in ("main.xq", "README.md", "xenq.config")]
+            existing = [path.name for path in paths if path.exists() or path.is_symlink()]
+            if existing:
+                raise CliError(f"Refusing to overwrite existing project file(s): {', '.join(existing)}")
+            source = WEBSITE_STARTER if website else STARTER
+            config = {"name": Path.cwd().name, "version": 1, "kind": "website" if website else "program"}
+            contents = [source, f"# {Path.cwd().name}\n\nRun with `xenq run main.xq`.\n", json.dumps(config, indent=2) + "\n"]
+            created: list[Path] = []
+            try:
+                for path, content in zip(paths, contents):
+                    with path.open("x", encoding="utf-8") as file:
+                        file.write(content)
+                    created.append(path)
+            except OSError:
+                for path in created:
+                    path.unlink(missing_ok=True)
+                raise
+            print("Initialized XENQ project in the current directory.")
+            return 0
+        if command == "studio":
+            if args.extra:
+                raise CliError("Usage: xenq studio [https://studio-url]")
+            return _studio(args.argument)
+        if command == "config":
+            if args.argument != "studio-url" or len(args.extra) != 1:
+                raise CliError("Usage: xenq config studio-url <https://studio-url>")
+            url = args.extra[0]
+            if not _valid_studio_url(url):
+                raise CliError("Studio URL must be an http:// or https:// URL without embedded credentials.")
+            path = _config_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            config = _read_config()
+            config["studio_url"] = url
+            path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+            print(f"Saved Studio URL in {path}")
+            return 0
+        if command == "update":
+            print("No verified XENQ release source is configured. Update was not attempted.")
+            print("Install a reviewed release using the official install.sh from a trusted source.")
+            return 1
+        if command == "uninstall":
+            if args.argument or args.extra:
+                raise CliError("Usage: xenq uninstall")
+            return _uninstall()
+    except CliError as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"xenq: filesystem error: {error}", file=sys.stderr)
+        return 2
+    print(f"xenq: unknown command {command!r}. Run `xenq help` for usage.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

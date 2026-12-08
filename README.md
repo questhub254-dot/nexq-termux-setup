@@ -30,6 +30,9 @@ A browser-based XENQ Studio starter with:
 ## XENQ PAINT
 The Studio starts with a working landing-page program in `examples/paint-landing-page.xq`. Press **RUN** to render it; edits also update the preview automatically. Read `XENQ_PAINT_GUIDE.md`, `XENQ_PAINT_SYNTAX.md`, and `XENQ_PAINT_EXAMPLES.md` for the supported grammar and current limitations. Parser and renderer regression tests run with `npm test`.
 
+## Termux command-line runtime
+This repository also contains a modular standard-library Python CLI for Termux. Install from a checked-out copy with `bash install.sh`; it creates the global `xenq` command under Termux `$PREFIX/bin` and installs runtime files under `$PREFIX/share/xenq`. It is independent of the web Studio and requires no npm server to run XENQ programs. See `TERMUX_INSTALL.md`, `CLI_COMMANDS.md`, `XENQ_RUNTIME.md`, and `TROUBLESHOOTING.md`. Run CLI tests with `python -m unittest discover -s tests -p 'test_xenq_cli.py' -v` on Python 3.10+.
+
 Never put a Supabase secret/service-role key in this frontend. Only a publishable key or legacy anon key belongs here. Set the same two `VITE_` variables in Vercel Project Settings → Environment Variables for Preview and Production, then redeploy; Vite embeds them at build time.
 
 ## Production security checklist
