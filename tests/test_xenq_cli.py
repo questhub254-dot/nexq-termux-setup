@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from xenq_cli.cli import main
+from xenq_cli.cli import _render_intro, main
 from xenq_cli.parser import parse
 from xenq_cli.runtime import check_source, execute_source
 from xenq_cli.web import render_html
@@ -76,6 +76,15 @@ class CliTests(unittest.TestCase):
             code, output, _ = self.invoke(["help"], cwd)
             self.assertEqual(code, 0)
             self.assertIn("xenq run <file.xq>", output)
+
+    def test_alien_intro_has_symbols_and_optional_terminal_color(self) -> None:
+        plain = _render_intro(False)
+        colored = _render_intro(True)
+        self.assertIn("⟐", plain)
+        self.assertIn("XENQ LANGUAGE", plain)
+        self.assertNotIn("\033[", plain)
+        self.assertIn("\033[38;2;66;228;227m", colored)
+        self.assertIn("\033[0m", colored)
 
     def test_new_run_check_from_another_working_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

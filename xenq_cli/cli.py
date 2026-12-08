@@ -307,18 +307,48 @@ def _uninstall() -> int:
     return 0
 
 
+def _render_intro(use_color: bool) -> str:
+    reset = "\033[0m"
+
+    def color(value: str, code: str) -> str:
+        return f"\033[{code}m{value}{reset}" if use_color else value
+
+    cyan = "38;2;66;228;227"
+    magenta = "38;2;255;85;170"
+    dim = "38;2;113;151;160"
+    lines = [
+        color("╔══════════════════════════════════════════════╗", cyan),
+        color("║  ⟐  ◇  ⌬   X E N Q   ⌬  ◇  ⟐                 ║", magenta),
+        color("║       ░▒▓  XENQ LANGUAGE  ▓▒░                ║", cyan),
+        color("║   ⬡  CREATE BEYOND LIMITS  ⬡                 ║", magenta),
+        color("╚══════════════════════════════════════════════╝", cyan),
+        "",
+        color(f"  ⟡  XENQ Runtime v{__version__}  ⟡", cyan),
+        color("  Type help for commands · exit to close", dim),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _print_intro() -> None:
+    try:
+        color_enabled = (
+            sys.stdout.isatty()
+            and os.environ.get("TERM", "") != "dumb"
+            and not os.environ.get("NO_COLOR")
+        )
+    except (AttributeError, OSError):
+        color_enabled = False
+    print(_render_intro(color_enabled))
+
+
 def _interactive() -> int:
     try:
         import readline  # noqa: F401 - enables terminal arrow-key history when available
         readline.set_auto_history(True)
     except ImportError:
         pass
-    print("╔════════════════════════════════════╗")
-    print("║          XENQ LANGUAGE             ║")
-    print("║       CREATE BEYOND LIMITS         ║")
-    print("╚════════════════════════════════════╝")
-    print(f"\nXENQ Runtime v{__version__}")
-    print("Type help for commands. Type exit to close.\n")
+    _print_intro()
     session: list[str] = []
     previous_output_count = 0
     history: list[str] = []
