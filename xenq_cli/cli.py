@@ -65,7 +65,7 @@ Usage:
   xenq --version             Show the runtime version
   xenq help                  Show this help
 
-Interactive commands: help, clear, history, reset, run <file.xq>, check <file.xq>, serve [file.xq], exit
+Interactive commands: menu/tools, 1-7, help, clear, history, reset, run <file.xq>, check <file.xq>, serve [file.xq], exit
 
 XENQ INJECTION GUARD commands:
   xenq injection             Show XENQ INJECTION GUARD help
@@ -449,6 +449,22 @@ def _print_intro() -> None:
     print(_render_intro(color_enabled))
 
 
+def _print_tool_menu() -> None:
+    colored = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    cyan = "\033[38;2;66;228;227m" if colored else ""
+    magenta = "\033[38;2;255;85;170m" if colored else ""
+    reset = "\033[0m" if colored else ""
+    print(f"\n{cyan}AVAILABLE XENQ TOOLS{reset}")
+    print(f"  {magenta}1){reset} XENQ Language terminal")
+    print(f"  {magenta}2){reset} Run main.xq")
+    print(f"  {magenta}3){reset} Check main.xq")
+    print(f"  {magenta}4){reset} Serve website locally")
+    print(f"  {magenta}5){reset} XENQ INJECTION GUARD")
+    print(f"  {magenta}6){reset} XENQ Studio")
+    print(f"  {magenta}7){reset} Exit")
+    print(f"  {magenta}menu){reset} Show this menu again")
+
+
 def _interactive() -> int:
     try:
         import readline  # noqa: F401 - enables terminal arrow-key history when available
@@ -456,6 +472,7 @@ def _interactive() -> int:
     except ImportError:
         pass
     _print_intro()
+    _print_tool_menu()
     session: list[str] = []
     previous_output_count = 0
     history: list[str] = []
@@ -533,6 +550,49 @@ def _interactive() -> int:
             print("XENQ INJECTION GUARD is a Termux shell command suite.")
             print("Exit the REPL, then run: xenq injection help")
             continue
+        if command in {"menu", "tools", "0", "1", "2", "3", "4", "5", "6", "7"}:
+            if command in {"menu", "tools"}:
+                _print_tool_menu()
+            elif command == "1":
+                print("XENQ Language terminal is active. Enter XENQ statements or built-ins here.")
+            elif command == "2":
+                _run("main.xq")
+            elif command == "3":
+                _check("main.xq")
+            elif command == "4":
+                _serve()
+            elif command == "5":
+                _injection_help()
+            elif command == "6":
+                _studio()
+            elif command == "7":
+                print("Goodbye.")
+                return 0
+            elif command == "0":
+                print("0 is not a menu action. Type menu or choose 1-7.")
+            continue
+        try:
+            selection = int(command)
+        except ValueError:
+            pass
+        else:
+            if 1 <= selection <= 7:
+                if selection == 1:
+                    _interactive()
+                if selection == 2:
+                    _run("main.xq")
+                if selection == 3:
+                    _check("main.xq")
+                if selection == 4:
+                    _serve("main.xq")
+                if selection == 5:
+                    _injection_command("help", [])
+                if selection == 6:
+                    _studio()
+                if selection == 7:
+                    print("Goodbye.")
+                    return 0
+                continue
         history.append(stripped)
         candidate = [*session, stripped]
         result = execute_source("\n".join(candidate))
@@ -747,10 +807,10 @@ def _print_injection_findings(findings: list[object]) -> None:
 
 def _injection_command(action: str | None, extra: list[str]) -> int:
     try:
-        guard = InjectionGuard()
         if action in {None, "help", "--help", "-h"}:
             _injection_help()
             return 0
+        guard = InjectionGuard()
         if action == "authorize":
             options = _parse_injection_options(extra)
             positional = options["positional"]

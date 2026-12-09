@@ -260,6 +260,16 @@ class CliTests(unittest.TestCase):
         self.assertIn("Termux shell commands", output.getvalue())
         self.assertEqual(errors.getvalue(), "")
 
+    def test_repl_numbered_menu(self) -> None:
+        answers = iter(["menu", "5", "7"])
+        output = io.StringIO()
+        with patch("builtins.input", side_effect=lambda prompt: next(answers) if prompt == "XENQ > " else ""), patch("sys.stdout", output):
+            code = main([])
+        self.assertEqual(code, 0)
+        self.assertIn("AVAILABLE XENQ TOOLS", output.getvalue())
+        self.assertIn("XENQ INJECTION GUARD", output.getvalue())
+        self.assertIn("Goodbye", output.getvalue())
+
     def test_studio_reports_unconfigured(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             with patch.dict(os.environ, {"XENQ_STUDIO_URL": "", "XDG_CONFIG_HOME": temporary}, clear=False):

@@ -66,7 +66,12 @@ class InjectionGuard:
         self.authorization_file = self.config_dir / "injection-authorized.json"
         self.findings_file = self.config_dir / "injection-findings.json"
         self.report_dir = self.config_dir / "injection-reports"
-        self.report_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.report_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise PermissionError(f"Cannot create XENQ INJECTION GUARD config/report directory: {error}") from error
+        if self.config_dir.is_symlink() or self.authorization_file.is_symlink() or self.findings_file.is_symlink():
+            raise PermissionError("Refusing to use XENQ INJECTION GUARD through a symlinked config path.")
         self.findings: list[Finding] = []
         self.input_points: list[dict[str, str]] = []
         self._load_findings()
