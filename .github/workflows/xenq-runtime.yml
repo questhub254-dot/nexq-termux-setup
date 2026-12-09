@@ -28,4 +28,4 @@ jobs:
       - name: Build XENQ Studio
         run: npm run build
       - name: Test XENQ INJECTION GUARD
-        run: python -m unittest tests/test_injection_guard.py -v
+        run: python -m unittest discover -s tests -p 'test_injection_guard.py' -v
