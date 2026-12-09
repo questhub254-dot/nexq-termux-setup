@@ -112,6 +112,19 @@ class InjectionGuardCliTests(unittest.TestCase):
         self.assertIn("XENQ INJECTION GUARD", output)
         self.assertIn("authorize", output)
 
+    def test_injection_help_does_not_initialize_authorization_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch("xenq_cli.security.injection_guard.Path.home", return_value=Path(temporary)):
+                code, output, error = self.invoke(["injection", "help"])
+            self.assertEqual(code, 0)
+            self.assertIn("XENQ INJECTION GUARD", output)
+            self.assertEqual(error, "")
+
+    def test_remote_url_scan_is_refused_without_source_execution(self) -> None:
+        code, _output, error = self.invoke(["injection", "scan", "https://xenq-studio.vercel.app/"])
+        self.assertEqual(code, 2)
+        self.assertEqual(output, "")
+
     def test_authorization_is_loopback_only(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             with patch("xenq_cli.security.injection_guard.Path.home", return_value=Path(temporary)):

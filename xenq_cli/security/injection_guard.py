@@ -76,6 +76,22 @@ class InjectionGuard:
         self.input_points: list[dict[str, str]] = []
         self._load_findings()
 
+    def _load_findings(self) -> None:
+        try:
+            data = json.loads(self.findings_file.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            return
+        if not isinstance(data, list):
+            return
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            try:
+                required = Finding.__dataclass_fields__.keys()
+                self.findings.append(Finding(**{key: item[key] for key in required if key in item}))
+            except (KeyError, TypeError):
+                continue
+
     def authorize(self, target: str) -> dict[str, object]:
         normalized = self._normalize_target(target)
         if not normalized:
@@ -422,3 +438,12 @@ class InjectionGuard:
                         redacted = re.sub(r"(?i)(password|token|secret|api[_-]?key)\s*[=:]\s*[^\s]+", r"\1=<redacted>", line.strip())
                         self._add(category, title, severity, confidence, "detected", location, number,
                                   redacted[:300], cause, remediation)
+
+    def _persist_findings(self) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        if self.findings_file.is_symlink():
+            raise PermissionError("Refusing to persist findings through a symlink.")
+        self.findings_file.write_text(
+            json.dumps([asdict(item) for item in self.findings], indent=2) + "\n",
+            encoding="utf-8",
+        )

@@ -855,18 +855,17 @@ def _injection_command(action: str | None, extra: list[str]) -> int:
         assert isinstance(positional, list)
         if target is None and positional:
             candidate = str(positional[0])
-            if candidate.startswith("http://") or candidate.startswith("https://"):
-                target = candidate
+            markdown_link = re.search(r"https?://[^\s\]]+", candidate)
+            candidate_url = markdown_link.group(0) if markdown_link else candidate
+            if candidate_url.startswith("http://") or candidate_url.startswith("https://"):
+                target = candidate_url
             elif source is None:
                 source = candidate
         categories = CATEGORIES if category is None else (category,)
-        if source is None:
-            source = "."
-
-        print("XENQ INJECTION GUARD - authorized defensive assessment")
-        print("Non-destructive source analysis is enabled. Active HTTP checks require explicit loopback authorization.")
-        findings = guard.scan_source(str(source), categories)
+        findings = []
         if target:
+            if not target.startswith(("http://127.0.0.1", "http://localhost", "https://localhost", "http://[::1]", "https://[::1]")):
+                raise PermissionError("Remote and public target scanning is refused. Authorize a loopback training URL or use --source for source review.")
             active = bool(options["active"])
             if active and not bool(options["confirm_active"]):
                 if not _injection_confirm_active():
@@ -875,6 +874,12 @@ def _injection_command(action: str | None, extra: list[str]) -> int:
             else:
                 confirmed = bool(options["confirm_active"])
             findings = guard.scan_target(str(target), categories, active=active, confirm_active=confirmed)
+        else:
+            if source is None:
+                source = "."
+            print("XENQ INJECTION GUARD - authorized defensive assessment")
+            print("Non-destructive source analysis is enabled. Active HTTP checks require explicit loopback authorization.")
+            findings = guard.scan_source(str(source), categories)
 
         _print_injection_findings(findings)
         paths = guard.generate_report("xenq-injection-report")
