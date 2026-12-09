@@ -26,8 +26,17 @@ class Statement:
     tokens: tuple[Token, ...]
 
 
+@dataclass(frozen=True)
+class WebPage:
+    id: str
+    title: str
+    route: str
+    line: int
+
+
 @dataclass
 class Program:
     statements: list[Statement] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
     title: str = "XENQ Website"
+    pages: list[WebPage] = field(default_factory=list)

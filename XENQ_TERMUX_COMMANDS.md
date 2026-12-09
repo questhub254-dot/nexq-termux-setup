@@ -45,7 +45,7 @@ nano main.xq
 
 Save with **Ctrl+O**, **Enter**, then exit with **Ctrl+X**. If Nano is not installed, run `pkg install nano` first.
 
-## 3. Create and run a XENQ WEB website locally
+## 3. Create and run a multi-page XENQ WEB website locally
 
 Create a WEB/PAINT starter project, edit its source, check it, then start the localhost server:
 
@@ -59,6 +59,8 @@ xenq serve main.xq
 ```
 
 The CLI prints a URL similar to `http://127.0.0.1:8000/` and attempts to open Android's browser. Keep Termux open while you view the site. Stop the local server with **Ctrl+C**. The server binds to this phone's loopback interface; it is not publicly hosted or accessible from other devices.
+
+Each page is a distinct route. In the example, the first declared route is `/`; the other route IDs become `/dashboard/`, `/profile/`, `/notepad/`, and `/trash/`. Click the internal nav links to move between actual pages. The supplied sample is `examples/five-page-workspace/main.xq` in the checkout.
 
 Equivalent forms:
 
@@ -117,11 +119,14 @@ To create projects, change directories, edit files, update the install, or run s
 A small website source can look like this:
 
 ```xenq
-web page "My Local XENQ Website"
-web container site
-web heading title "Hello, Termux!" in site
-web paragraph message "This page is served by XENQ on localhost." in site
-web button action "A display-only button" in site
+web page home "My Local XENQ Website"
+web page about "About This Site"
+web container home_nav in home
+web link home_to_about "ABOUT" to about in home_nav
+web heading title "Hello, Termux!" in home
+web paragraph message "This page is served by XENQ on localhost." in home
+web heading about_title "About" in about
+web link about_to_home "HOME" to home in about
 
 back "#10101c"
 width site 720
@@ -134,7 +139,7 @@ back action "#e83e9a"
 round action 10
 ```
 
-Supported WEB elements are `container`, `heading`, `paragraph`, and display-only `button`. PAINT commands include:
+Supported WEB statements are `page id "Title"`, `container`, `heading`, `paragraph`, `link`, and display-only `button`. Declare routes with `web page id "Title"`; connect them with `web link id "Label" to page-id [in container-id]`. Normal anchor navigation works across the generated route files and localhost server. PAINT commands include:
 
 ```text
 rang back size font align space glow bord width height round opacity shadow display position
@@ -142,4 +147,4 @@ rang back size font align space glow bord width height round opacity shadow disp
 
 Targets must be declared WEB element IDs, except `back "#color"` sets the page background. See [XENQ_PAINT_SYNTAX.md](XENQ_PAINT_SYNTAX.md) for precise argument rules.
 
-The current generated website is static. Buttons do not navigate or run actions. Routes, forms, login, profile data, images, JavaScript actions, and public internet hosting are not implemented by this Termux runtime.
+The current website supports normal separate pages and internal links, but remains static. Buttons do not run actions; the login screen, profile values, notepad, and trash are visual examples only. Forms, authentication, user data storage, images, JavaScript actions, and public internet hosting are not implemented by this Termux runtime. The browser Studio preview still uses its older single-page grammar; multipage route support currently belongs to the Termux CLI runtime.

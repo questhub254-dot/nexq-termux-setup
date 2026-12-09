@@ -53,6 +53,8 @@ def compile_paint(program: Program) -> dict[str, dict[str, str]]:
     for statement in program.statements:
         if statement.kind == "web_node":
             targets.add(statement.tokens[2].value)  # type: ignore[union-attr]
+        elif statement.kind == "web_page":
+            targets.add(statement.tokens[2].value)  # type: ignore[union-attr]
     styles: dict[str, dict[str, str]] = {}
     assigned: dict[tuple[str, str], int] = {}
 

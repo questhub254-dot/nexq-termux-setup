@@ -11,11 +11,11 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from xenq_cli.cli import _render_intro, main
+from xenq_cli.cli import _render_intro, _write_web_pages, main
 from xenq_cli.parser import parse
 from xenq_cli.runtime import check_source, execute_source
 from xenq_cli.server import make_preview_server
-from xenq_cli.web import render_html
+from xenq_cli.web import render_html, render_site
 
 
 class RuntimeTests(unittest.TestCase):
@@ -49,6 +49,27 @@ size title 30
         self.assertIn("script-src 'none'", html)
         self.assertIn("color:#ff55aa", html)
 
+    def test_multi_page_routes_render_separate_documents_and_real_links(self) -> None:
+        source = '''web page login "Login"
+web page dashboard "Dashboard"
+web container login_nav in login
+web link login_to_dashboard "Go to dashboard" to dashboard in login_nav
+web link login_to_dashboard_page "Login" to login in login_nav
+web heading login_title "Sign in" in login
+web heading dashboard_title "Your dashboard" in dashboard
+back login "#10101c"
+back dashboard "#172333"
+'''
+        result = execute_source(source)
+        self.assertEqual(result.errors, [])
+        routes = render_site(result.program, result.styles)
+        self.assertEqual(set(routes), {"/", "/dashboard/"})
+        self.assertIn('href="dashboard/"', routes["/"])
+        self.assertIn("Sign in", routes["/"])
+        self.assertNotIn("Your dashboard", routes["/"])
+        self.assertIn("Your dashboard", routes["/dashboard/"])
+        self.assertIn('href="../"', routes["/dashboard/"])
+
     def test_localhost_server_serves_preview_and_rejects_other_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             preview = Path(temporary) / "index.html"
@@ -70,6 +91,50 @@ size title 30
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=3)
+
+    def test_localhost_server_serves_distinct_page_routes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = root / "index.html"
+            dashboard_dir = root / "dashboard"
+            dashboard_dir.mkdir()
+            dashboard = dashboard_dir / "index.html"
+            home.write_text('<a href="dashboard/">Dashboard</a>', encoding="utf-8")
+            dashboard.write_text("<h1>Dashboard route</h1><a href=\"../\">Home</a>", encoding="utf-8")
+            server = make_preview_server({"/": home, "/dashboard/": dashboard}, 0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                host, port = server.server_address[:2]
+                with urllib.request.urlopen(f"http://{host}:{port}/dashboard/", timeout=3) as response:
+                    self.assertIn("Dashboard route", response.read().decode())
+                with urllib.request.urlopen(f"http://{host}:{port}/dashboard", timeout=3) as response:
+                    self.assertIn("Dashboard route", response.read().decode())
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
+    def test_five_page_example_renders_five_real_routes_and_navigation(self) -> None:
+        example = Path(__file__).parents[1] / "examples" / "five-page-workspace" / "main.xq"
+        result = execute_source(example.read_text(encoding="utf-8"))
+        self.assertEqual(result.errors, [])
+        routes = render_site(result.program, result.styles)
+        self.assertEqual(set(routes), {"/", "/dashboard/", "/profile/", "/notepad/", "/trash/"})
+        self.assertIn('href="dashboard/"', routes["/"])
+        self.assertIn('href="../"', routes["/dashboard/"])
+        self.assertIn("IDENTITY GATE", routes["/"])
+        self.assertNotIn("DASHBOARD</h1>", routes["/"])
+        self.assertIn("DASHBOARD</h1>", routes["/dashboard/"])
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            source = project / "main.xq"
+            source.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            files = _write_web_pages(source, result)
+            self.assertEqual(set(files), set(routes))
+            self.assertTrue((project / ".xenq" / "site" / "main" / "dashboard" / "index.html").is_file())
+            dashboard_file = files["/dashboard/"].read_text(encoding="utf-8")
+            self.assertIn('href="../"', dashboard_file)
 
     def test_unsupported_statement_is_not_executed(self) -> None:
         result = execute_source('shell "echo unsafe"')

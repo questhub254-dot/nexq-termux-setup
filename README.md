@@ -33,6 +33,8 @@ The Studio starts with a working landing-page program in `examples/paint-landing
 ## Termux command-line runtime
 This repository also contains a modular standard-library Python CLI for Termux. Install from a checked-out copy with `bash install.sh`; it creates the global `xenq` command under Termux `$PREFIX/bin` and installs runtime files under `$PREFIX/share/xenq`. It is independent of the web Studio and requires no npm server to run XENQ programs. See `TERMUX_INSTALL.md`, `CLI_COMMANDS.md`, `XENQ_RUNTIME.md`, and `TROUBLESHOOTING.md`. Run CLI tests with `python -m unittest discover -s tests -p 'test_xenq_cli.py' -v` on Python 3.10+.
 
+For the Termux commands at a glance, see `XENQ_TERMUX_COMMANDS.md`. The Termux runtime now supports distinct `web page` routes and internal `web link` navigation served on loopback; the browser-based Studio preview remains a single-page renderer for now.
+
 Never put a Supabase secret/service-role key in this frontend. Only a publishable key or legacy anon key belongs here. Set the same two `VITE_` variables in Vercel Project Settings → Environment Variables for Preview and Production, then redeploy; Vite embeds them at build time.
 
 ## Production security checklist
@@ -48,3 +50,17 @@ Never put a Supabase secret/service-role key in this frontend. Only a publishabl
 - Cloud access depends on the database schema and RLS policies. Public visibility is read-only in this starter.
 - This project does not yet implement account email verification callbacks, password reset UI, team invitations, or a native `xenq` CLI.
 - Do not expose the Supabase secret key in the browser. For privileged operations, add a trusted server-side API later.
+
+## XENQ INJECTION GUARD
+
+The Termux runtime includes a defensive `xenq injection` module for authorized source and loopback application testing. It checks SQL, XSS, command, NoSQL, LDAP, XML/XXE, SSTI, path traversal, header injection, and SSRF patterns, discovers input points, records detected/suspected/verified/remediated findings, and generates TXT/JSON/HTML reports.
+
+```sh
+xenq injection help
+xenq injection authorize http://127.0.0.1:8000
+xenq injection scan --source ./app
+xenq injection xss --target http://127.0.0.1:8000 --active --confirm-active
+xenq injection report --name weekly-review
+```
+
+Remote active scanning is refused. Active checks require loopback authorization and confirmation. See `XENQ_INJECTION_GUARD.md`.

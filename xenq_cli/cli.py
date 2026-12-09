@@ -16,7 +16,8 @@ from pathlib import Path
 from . import __version__
 from .runtime import ExecutionResult, check_source, execute_source, read_source_file, run_file
 from .server import make_preview_server
-from .web import render_html
+from .security.injection_guard import CATEGORIES, InjectionGuard
+from .web import render_site
 
 STARTER = '''// A small XENQ program
 qen name : Text @VEX "XENQ"
@@ -65,6 +66,17 @@ Usage:
   xenq help                  Show this help
 
 Interactive commands: help, clear, history, reset, run <file.xq>, check <file.xq>, serve [file.xq], exit
+
+XENQ INJECTION GUARD commands:
+  xenq injection             Show XENQ INJECTION GUARD help
+  xenq injection scan        Scan source and/or an authorized loopback target
+  xenq injection sql         Scan SQL-injection patterns
+  xenq injection xss         Scan cross-site scripting patterns
+  xenq injection command     Scan command-injection patterns
+  xenq injection nosql       Scan NoSQL-injection patterns
+  xenq injection report      Generate TXT, JSON and HTML reports
+  xenq injection verify ID   Verify or mark a finding remediated
+  xenq injection authorize URL Authorize a loopback training target
 '''
 PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -185,24 +197,46 @@ def _open_url(url: str) -> bool:
         return False
 
 
-def _write_web_preview(source_path: Path, result: ExecutionResult) -> Path:
+def _write_web_pages(source_path: Path, result: ExecutionResult) -> dict[str, Path]:
     if not result.has_web:
         raise CliError("This XENQ file has no WEB elements. Add `web page` and a `web container` before serving it.")
     if result.errors:
         raise CliError("The WEB preview cannot start while the source has errors.")
-    preview = _preview_path(source_path)
-    temporary_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=preview.parent, prefix=".index-", suffix=".tmp", delete=False
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            temporary_file.write(render_html(result.program, result.styles))
-        os.replace(temporary_path, preview)
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-    return preview
+    root_index = _preview_path(source_path)
+    site_root = root_index.parent
+    route_files: dict[str, Path] = {}
+    for route, document in render_site(result.program, result.styles).items():
+        if route == "/":
+            output_path = root_index
+        else:
+            segments = route.strip("/").split("/")
+            output_dir = site_root.joinpath(*segments)
+            resolved_dir = output_dir.resolve()
+            if site_root.resolve() not in resolved_dir.parents:
+                raise CliError(f"Route output escapes the preview directory: {route}")
+            if output_dir.exists() and output_dir.is_symlink():
+                raise CliError(f"Refusing to write through symlink: {output_dir}")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            output_path = output_dir / "index.html"
+        if output_path.is_symlink() or (output_path.exists() and not output_path.is_file()):
+            raise CliError(f"Refusing to overwrite unsafe preview path: {output_path}")
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=output_path.parent, prefix=".index-", suffix=".tmp", delete=False
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(document)
+            os.replace(temporary_path, output_path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+        route_files[route] = output_path
+    return route_files
+
+
+def _write_web_preview(source_path: Path, result: ExecutionResult) -> Path:
+    return _write_web_pages(source_path, result)["/"]
 
 
 def _serve_result(source_path: Path, result: ExecutionResult, port: int, open_browser: bool) -> int:
@@ -215,8 +249,8 @@ def _serve_result(source_path: Path, result: ExecutionResult, port: int, open_br
     for line in result.output:
         print(line)
     try:
-        preview = _write_web_preview(source_path, result)
-        server = make_preview_server(preview, port)
+        routes = _write_web_pages(source_path, result)
+        server = make_preview_server(routes, port)
     except (CliError, OSError, ValueError) as error:
         print(f"xenq: {error}", file=sys.stderr)
         return 2
@@ -495,6 +529,10 @@ def _interactive() -> int:
             print("These are Termux shell commands, not XENQ statements. Type `exit`, then run the command at the normal `$` prompt.")
             print("Example: xenq new my-project")
             continue
+        if command.startswith("injection"):
+            print("XENQ INJECTION GUARD is a Termux shell command suite.")
+            print("Exit the REPL, then run: xenq injection help")
+            continue
         history.append(stripped)
         candidate = [*session, stripped]
         result = execute_source("\n".join(candidate))
@@ -520,7 +558,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("extra", nargs="*")
     parser.add_argument("--website", action="store_true", help="create a XENQ WEB starter")
     parser.add_argument("--serve", action="store_true", help="serve a WEB page on localhost while xenq run is active")
-    parser.add_argument("--port", type=int, default=8000, help="localhost preview port (default: 8000; 0 selects a free port)")
+    parser.add_argument("--port", type=int, default=8000, help="localhost preview port")
+    parser.add_argument("--active", action="store_true", help="enable explicit loopback active reflection checks")
+    parser.add_argument("--confirm-active", action="store_true", help="confirm active loopback testing")
+    parser.add_argument("--target", help="authorized loopback target URL")
+    parser.add_argument("--source", help="source file or directory to inspect")
+    parser.add_argument("--name", help="security report name")
     return parser
 
 
@@ -538,6 +581,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.website and command not in {"new", "init"}:
             raise CliError("The --website option is only valid with `xenq new` or `xenq init`.")
+        if command == "injection":
+            extra = list(args.extra)
+            if args.active:
+                extra.append("--active")
+            if args.confirm_active:
+                extra.append("--confirm-active")
+            if args.target:
+                extra.extend(["--target", args.target])
+            if args.source:
+                extra.extend(["--source", args.source])
+            if args.name:
+                extra.extend(["--name", args.name])
+            return _injection_command(args.argument, extra)
         if command == "run":
             if (not args.argument or args.extra or (args.port != 8000 and not args.serve)):
                 raise CliError("Usage: xenq run <file.xq> [--serve] [--port PORT]")
@@ -621,6 +677,157 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"xenq: unknown command {command!r}. Run `xenq help` for usage.", file=sys.stderr)
     return 2
+
+
+def _injection_help() -> None:
+    print("XENQ INJECTION GUARD")
+    print("Defensive injection assessment for source code and explicitly authorized loopback targets.")
+    print("Supported: SQL, XSS, command, NoSQL, LDAP, XML/XXE, SSTI, path traversal, header injection, SSRF")
+    print("")
+    print("xenq injection scan [--source PATH] [--target http://127.0.0.1:8000] [--active --confirm-active]")
+    print("xenq injection sql|xss|command|nosql|ldap|xml|ssti|path|header|ssrf [--source PATH] [--target URL] [--active --confirm-active]")
+    print("xenq injection authorize <http://127.0.0.1:PORT>")
+    print("xenq injection report [--name NAME]")
+    print("xenq injection verify <FINDING-ID> [--source PATH]")
+    print("")
+    print("Authorization is explicit, loopback-only, and stored in ~/.config/xenq. Active checks require --confirm-active.")
+
+
+def _parse_injection_options(tokens: list[str]) -> dict[str, object]:
+    options: dict[str, object] = {"target": None, "source": None, "active": False,
+                                  "confirm_active": False, "name": None, "positional": []}
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--active":
+            options["active"] = True
+        elif token == "--confirm-active":
+            options["confirm_active"] = True
+        elif token in {"--target", "--source", "--name"}:
+            if index + 1 >= len(tokens):
+                raise CliError(f"{token} requires a value.")
+            key = token[2:].replace("-", "_")
+            options[key] = tokens[index + 1]
+            index += 1
+        elif token.startswith("--target="):
+            options["target"] = token.split("=", 1)[1]
+        elif token.startswith("--source="):
+            options["source"] = token.split("=", 1)[1]
+        elif token.startswith("--name="):
+            options["name"] = token.split("=", 1)[1]
+        elif token.startswith("-"):
+            raise CliError(f"Unknown XENQ INJECTION GUARD option: {token}")
+        else:
+            positional = options["positional"]
+            assert isinstance(positional, list)
+            positional.append(token)
+        index += 1
+    return options
+
+
+def _injection_confirm_active() -> bool:
+    try:
+        answer = input("Active testing is limited to authorized loopback targets and harmless reflection probes. Type AUTHORIZED to continue: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("Active testing cancelled.")
+        return False
+    return answer == "AUTHORIZED"
+
+
+def _print_injection_findings(findings: list[object]) -> None:
+    if not findings:
+        print("No findings recorded.")
+        return
+    for finding in findings:
+        print(f"[{getattr(finding, 'severity').upper()}] {getattr(finding, 'id')} {getattr(finding, 'title')}")
+        print(f"  Category: {getattr(finding, 'category')}  Confidence: {getattr(finding, 'confidence')}  Status: {getattr(finding, 'status')}")
+        print(f"  Location: {getattr(finding, 'location')}" + (f" line {getattr(finding, 'line')}" if getattr(finding, 'line') else ""))
+        print(f"  Remediation: {getattr(finding, 'remediation')}")
+
+
+def _injection_command(action: str | None, extra: list[str]) -> int:
+    try:
+        guard = InjectionGuard()
+        if action in {None, "help", "--help", "-h"}:
+            _injection_help()
+            return 0
+        if action == "authorize":
+            options = _parse_injection_options(extra)
+            positional = options["positional"]
+            assert isinstance(positional, list)
+            if len(positional) != 1:
+                raise CliError("Usage: xenq injection authorize <http://127.0.0.1:PORT>")
+            entry = guard.authorize(str(positional[0]))
+            print(f"Authorization recorded for {entry['origin']}")
+            print("Scope: loopback-only. This does not authorize remote targets or destructive testing.")
+            return 0
+        if action == "report":
+            options = _parse_injection_options(extra)
+            name = str(options["name"] or "xenq-injection-report")
+            paths = guard.generate_report(name)
+            print("XENQ INJECTION GUARD reports:")
+            for report_format, path in paths.items():
+                print(f"  {report_format.upper()}: {path}")
+            print("Statuses distinguish detected, suspected, verified, and remediated findings.")
+            return 0
+        if action == "verify":
+            options = _parse_injection_options(extra)
+            positional = options["positional"]
+            assert isinstance(positional, list)
+            if len(positional) != 1:
+                raise CliError("Usage: xenq injection verify <FINDING-ID> [--source PATH]")
+            source = options["source"]
+            finding = guard.verify(str(positional[0]), Path(str(source)) if source else None)
+            print(f"Finding {finding.id}: {finding.status}")
+            print(f"Location: {finding.location}" + (f" line {finding.line}" if finding.line else ""))
+            return 0
+
+        category = action if action in CATEGORIES else None
+        if action == "scan":
+            category = None
+        elif category is None:
+            raise CliError("Unknown injection command. Run `xenq injection help`.")
+
+        options = _parse_injection_options(extra)
+        source = options["source"]
+        target = options["target"]
+        positional = options["positional"]
+        assert isinstance(positional, list)
+        if target is None and positional:
+            candidate = str(positional[0])
+            if candidate.startswith("http://") or candidate.startswith("https://"):
+                target = candidate
+            elif source is None:
+                source = candidate
+        categories = CATEGORIES if category is None else (category,)
+        if source is None:
+            source = "."
+
+        print("XENQ INJECTION GUARD - authorized defensive assessment")
+        print("Non-destructive source analysis is enabled. Active HTTP checks require explicit loopback authorization.")
+        findings = guard.scan_source(str(source), categories)
+        if target:
+            active = bool(options["active"])
+            if active and not bool(options["confirm_active"]):
+                if not _injection_confirm_active():
+                    raise CliError("Active testing cancelled; no active requests were sent.")
+                confirmed = True
+            else:
+                confirmed = bool(options["confirm_active"])
+            findings = guard.scan_target(str(target), categories, active=active, confirm_active=confirmed)
+
+        _print_injection_findings(findings)
+        paths = guard.generate_report("xenq-injection-report")
+        print("Reports:")
+        for report_format, path in paths.items():
+            print(f"  {report_format.upper()}: {path}")
+        return 1 if any(getattr(finding, "severity") in {"high", "critical"} for finding in findings) else 0
+    except PermissionError as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
+    except (CliError, ValueError, OSError) as error:
+        print(f"xenq: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

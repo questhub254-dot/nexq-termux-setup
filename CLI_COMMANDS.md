@@ -35,6 +35,43 @@ The commands below are implemented by `xenq_cli`. Examples assume XENQ is instal
 
 The REPL evaluates XENQ statements only; it does not dispatch shell commands. Each input line is parsed as one statement. The runtime keeps history for the current session; persistent history storage is not currently configured. Within the REPL, `serve [file.xq] [--port PORT]` starts the local site and occupies the prompt until stopped with Ctrl+C.
 
+## Multi-page WEB syntax (Termux runtime)
+
+```xenq
+web page home "Home"
+web page profile "Profile"
+web container nav in home
+web link to_profile "PROFILE" to profile in nav
+web heading welcome "Welcome" in home
+web heading profile_title "Your profile" in profile
+```
+
+`web page id "Title"` creates a route; the first declared page is `/`, and later IDs map to `/<id>/`. `web link id "Label" to page-id [in container-id]` renders a normal clickable internal link. The server and generated nested preview files serve each page separately. The React browser Studio still uses its older single-page preview grammar. Links provide navigation only: authentication, form submission, and saving data are not implemented.
+
 ## Project safety
 
 Project names are limited to letters, digits, hyphens, and underscores, start with a letter or digit, and cannot overwrite existing files/directories. File execution requires `.xq`, reads UTF-8 in place, and does not modify the source. Website preview output is placed beneath `.xenq/site/<source-name>/index.html`; existing source files are left untouched.
+
+## XENQ INJECTION GUARD
+
+```sh
+xenq injection help
+xenq injection authorize http://127.0.0.1:8000
+xenq injection scan --source ./app
+xenq injection sql --source ./app
+xenq injection xss --source ./app
+xenq injection command --source ./app
+xenq injection nosql --source ./app
+xenq injection ldap --source ./app
+xenq injection xml --source ./app
+xenq injection ssti --source ./app
+xenq injection path --source ./app
+xenq injection header --source ./app
+xenq injection ssrf --source ./app
+xenq injection scan --target http://127.0.0.1:8000
+xenq injection xss --target http://127.0.0.1:8000 --active --confirm-active
+xenq injection report --name weekly-review
+xenq injection verify XIG-1234567890AB --source ./app
+```
+
+Active checks are allowed only for authorized loopback targets and require confirmation. Source checks are defensive and do not execute application code or operating-system commands.

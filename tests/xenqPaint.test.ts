@@ -114,12 +114,12 @@ test('the web app manual multi-section sample is valid for the current renderer'
   assert.equal(interpretXenq(example).document.nodes.length, 15)
 })
 
-test('five-page-style Termux example parses and includes all requested sections', async () => {
+test('Termux multi-page example declares all requested routes and navigation links', async () => {
   const source = await readFile(new URL('../examples/five-page-workspace/main.xq', import.meta.url), 'utf8')
-  const result = interpretXenq(source)
-  assert.deepEqual(result.diagnostics.filter(item => item.severity === 'error'), [])
-  const ids = new Set(result.document.nodes.map(node => node.id))
-  for (const id of ['login_page', 'dashboard_page', 'profile_page', 'notepad_page', 'trash_page']) {
-    assert.ok(ids.has(id), `missing section ${id}`)
+  for (const page of ['login', 'dashboard', 'profile', 'notepad', 'trash']) {
+    assert.match(source, new RegExp(`^web page ${page} `, 'm'), `missing route ${page}`)
+  }
+  for (const destination of ['login', 'dashboard', 'profile', 'notepad', 'trash']) {
+    assert.match(source, new RegExp(`web link \\w+ ".*" to ${destination} in`), `missing internal link to ${destination}`)
   }
 })
